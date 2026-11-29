@@ -33,8 +33,7 @@ class CareerProgress(context: Context) {
         if (amount <= 0L) return false
         val current = load().coins
         if (current < amount) return false
-        preferences.edit().putLong(KEY_COINS, current - amount).commit()
-        return true
+        return preferences.edit().putLong(KEY_COINS, current - amount).commit()
     }
 
     @Synchronized fun addCoins(amount: Long): Long {
@@ -107,7 +106,8 @@ class CareerProgress(context: Context) {
 object OfflineCompetition {
     private val clubs = listOf("DK United", "Blue Comets", "Red Falcons", "North Stars", "Coastal FC", "Iron Wolves", "Green Valley", "Royal City")
     fun fixtures(round: Int): List<Pair<String, String>> { val r=round.coerceAtLeast(0)%clubs.size; val c=clubs.drop(r)+clubs.take(r); return c.chunked(2).map { it[0] to it[1] } }
-    fun nextOpponent(round: Int, userClub: String): String = fixtures(round).flatten().firstOrNull { it != userClub } ?: clubs.first()
+    fun nextOpponent(round: Int, userClub: String): String =
+        fixtures(round).asSequence().flatMap { sequenceOf(it.first, it.second) }.firstOrNull { it != userClub } ?: clubs.first()
 }
 
 data class MatchSetup(val mode: Mode, val homeTeam: String, val awayTeam: String, val difficulty: Difficulty = Difficulty.NORMAL) {
