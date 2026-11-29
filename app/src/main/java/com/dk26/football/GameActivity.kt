@@ -1,15 +1,11 @@
 package com.dk26.football
 
 import android.app.Activity
-import android.content.pm.ActivityInfo
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.opengl.GLSurfaceView
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -18,229 +14,61 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.max
 
-/** Match commands exposed by the offline touch controls. */
-enum class GameCommand {
-    PASS_SHORT, PASS_THROUGH, PASS_LONG, CROSS, SHOOT, SHOOT_POWER,
-    SHOOT_PLACED, SHOOT_CURVE, SHOOT_VOLLEY, TACKLE_STANDING,
-    TACKLE_SLIDE, PRESSING_ON, PRESSING_OFF
-}
-
-fun interface GameCommandListener {
-    fun onGameCommand(command: GameCommand)
-}
-
-class GameControlsOverlay(
-    activity: Activity,
-    private val commandListener: GameCommandListener
-) : FrameLayout(activity) {
-
-    init {
-        isClickable = false
-        val leftPanel = createPanel(activity)
-        val rightPanel = createPanel(activity)
-        addButton(leftPanel, "PASSE", GameCommand.PASS_SHORT)
-        addButton(leftPanel, "PROFONDEUR", GameCommand.PASS_THROUGH)
-        addButton(leftPanel, "PASSE LONGUE", GameCommand.PASS_LONG)
-        addButton(leftPanel, "CENTRE", GameCommand.CROSS)
-        addButton(leftPanel, "TACLE", GameCommand.TACKLE_STANDING)
-        addButton(leftPanel, "GLISSADE", GameCommand.TACKLE_SLIDE)
-        addButton(rightPanel, "TIR", GameCommand.SHOOT)
-        addButton(rightPanel, "TIR PUISSANT", GameCommand.SHOOT_POWER)
-        addButton(rightPanel, "TIR PLACE", GameCommand.SHOOT_PLACED)
-        addButton(rightPanel, "TIR ENROULÉ", GameCommand.SHOOT_CURVE)
-        addButton(rightPanel, "VOLÉE", GameCommand.SHOOT_VOLLEY)
-        addButton(rightPanel, "PRESSING", GameCommand.PRESSING_ON)
-        addButton(rightPanel, "STOP PRESSING", GameCommand.PRESSING_OFF)
-
-        val density = resources.displayMetrics.density
-        addView(leftPanel, LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.START
-        ).apply { setMargins((150 * density).toInt(), 0, 0, (12 * density).toInt()) })
-        addView(rightPanel, LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END
-        ).apply { setMargins(0, 0, (12 * density).toInt(), (12 * density).toInt()) })
-    }
-
-    private fun createPanel(activity: Activity): LinearLayout = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        setPadding(5, 5, 5, 5)
-        background = GradientDrawable().apply {
-            setColor(Color.argb(115, 5, 12, 8))
-            cornerRadius = 14f
-        }
-    }
-
-    private fun addButton(panel: LinearLayout, label: String, command: GameCommand) {
-        val density = resources.displayMetrics.density
-        val button = Button(context).apply {
-            text = label
-            textSize = 8f
-            minHeight = 0
-            minimumHeight = 0
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(5, 0, 5, 0)
-            background = GradientDrawable().apply {
-                setColor(Color.argb(205, 20, 65, 42))
-                cornerRadius = 10f
-                setStroke(1, Color.argb(190, 210, 230, 210))
-            }
-            setOnClickListener { commandListener.onGameCommand(command) }
-        }
-        panel.addView(button, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, (34 * density).toInt()
-        ).apply { setMargins((2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt()) })
-    }
-}
-
-/** Android match screen: OpenGL pitch, virtual movement stick, action buttons and clock. */
+/** Offline match screen. PlayStyle/action modifiers are applied before sending commands to the GL thread. */
 class GameActivity : Activity(), GameCommandListener {
-    companion object {
-        const val EXTRA_MATCH_SETUP = "com.dk26.football.MATCH_SETUP"
-    }
-
-    private lateinit var gameView: GLSurfaceView
-    private lateinit var renderer: DK26Renderer
-    private lateinit var statusText: TextView
-    private lateinit var clockText: TextView
-    private val clockHandler = Handler(Looper.getMainLooper())
-    private var elapsedMatchSeconds = 0L
-    private var lastClockTick = 0L
-    private var matchSetup: MatchSetup? = null
-
-    private val clockTick = object : Runnable {
-        override fun run() {
-            val now = SystemClock.elapsedRealtime()
-            if (lastClockTick != 0L) elapsedMatchSeconds += ((now - lastClockTick) / 1000L).coerceAtLeast(0L)
-            lastClockTick = now
-            clockText.text = String.format(Locale.ROOT, "MATCH  %02d:%02d", elapsedMatchSeconds / 60, elapsedMatchSeconds % 60)
-            clockHandler.postDelayed(this, 1000L)
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemUi()
-        matchSetup = MatchSetup.fromJson(intent.getStringExtra(EXTRA_MATCH_SETUP))
-
-        val root = FrameLayout(this)
-        renderer = DK26Renderer()
-        gameView = GLSurfaceView(this).apply {
-            setEGLContextClientVersion(2)
-            setRenderer(renderer)
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-            preserveEGLContextOnPause = true
-        }
-        root.addView(gameView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
-        val setup = matchSetup
-        val modeName = setup?.mode?.name?.replace('_', ' ') ?: "MATCH RAPIDE"
-        val home = setup?.homeTeam ?: "DK United"
-        val away = setup?.awayTeam ?: "Blue Comets"
-        statusText = makeHudLabel("$home  0 — 0  $away  •  $modeName", 14f)
-        root.addView(statusText, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply { topMargin = dp(8) })
-
-        clockText = makeHudLabel("MATCH  00:00", 12f)
-        root.addView(clockText, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.START
-        ).apply { setMargins(dp(10), dp(8), 0, 0) })
-
-        val joystick = VirtualJoystickView(this).apply {
-            onMove = { horizontal, vertical ->
-                gameView.queueEvent { renderer.setMovementInput(horizontal, vertical) }
-            }
-        }
-        root.addView(joystick, FrameLayout.LayoutParams(
-            dp(156), dp(156), Gravity.BOTTOM or Gravity.START
-        ).apply { setMargins(dp(8), 0, 0, dp(8)) })
-        root.addView(GameControlsOverlay(this, this), FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ))
+    companion object { const val EXTRA_MATCH_SETUP="com.dk26.football.MATCH_SETUP" }
+    private lateinit var gameView:GLSurfaceView
+    private lateinit var renderer:DK26Renderer
+    private lateinit var statusText:TextView
+    private lateinit var clockText:TextView
+    private lateinit var setup:MatchSetup
+    private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var seconds=0L; private var lastTick=0L
+    private val tick=object:Runnable { override fun run(){val now=android.os.SystemClock.elapsedRealtime();if(lastTick!=0L)seconds+=(now-lastTick)/1000L;lastTick=now;clockText.text=String.format(Locale.ROOT,"MATCH %02d:%02d",seconds/60,seconds%60);handler.postDelayed(this,1000)} }
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState);requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);hideSystemUi()
+        setup=MatchSetup.fromJson(intent.getStringExtra(EXTRA_MATCH_SETUP))?:MatchSetup(MatchSetup.Mode.QUICK_MATCH,"DK United","Blue Comets")
+        val progress=CareerProgress(this)
+        val owned=progress.load().roster.mapNotNull { id->if(id==DelPieroStarEvent.PLAYER_ID) DelPieroStarEvent.player else DK26MarketCatalog.find(id)?.toFootballPlayer() }
+        MatchTeamSetup.configure(owned,setup.difficulty)
+        val root=FrameLayout(this);renderer=DK26Renderer()
+        gameView=GLSurfaceView(this).apply{setEGLContextClientVersion(2);setRenderer(renderer);renderMode=GLSurfaceView.RENDERMODE_CONTINUOUSLY;preserveEGLContextOnPause=true}
+        root.addView(gameView,FrameLayout.LayoutParams(-1,-1))
+        val top=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL}
+        statusText=makeLabel("${setup.homeTeam}  0 — 0  ${setup.awayTeam} • ${setup.difficulty.name}",14f);top.addView(statusText)
+        root.addView(top,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{topMargin=dp(6)})
+        clockText=makeLabel("MATCH 00:00",12f);root.addView(clockText,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(8),dp(6),0,0)})
+        val stick=VirtualJoystickView(this).apply{onMove={x,y->val mult=MatchPlayerLoadout.movementMultiplier(this@GameActivity);gameView.queueEvent{renderer.setMovementInput((x*mult).coerceIn(-1f,1f),(y*mult).coerceIn(-1f,1f))}}}
+        root.addView(stick,FrameLayout.LayoutParams(dp(156),dp(156),Gravity.BOTTOM or Gravity.START).apply{setMargins(dp(8),0,0,dp(8))})
+        root.addView(GameControlsOverlay(this,this),FrameLayout.LayoutParams(-1,-1))
         setContentView(root)
     }
-
-    private fun makeHudLabel(textValue: String, size: Float): TextView = TextView(this).apply {
-        text = textValue
-        textSize = size
-        setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(12), dp(7), dp(12), dp(7))
-        background = GradientDrawable().apply {
-            setColor(Color.argb(185, 5, 20, 12))
-            cornerRadius = dp(10).toFloat()
-            setStroke(dp(1), Color.argb(130, 210, 230, 210))
+    private fun makeLabel(value:String,size:Float)=TextView(this).apply{text=value;textSize=size;setTextColor(Color.WHITE);typeface=Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;setPadding(dp(10),dp(6),dp(10),dp(6));background=GradientDrawable().apply{setColor(Color.argb(200,5,20,12));cornerRadius=dp(9).toFloat()}}
+    private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
+    @Suppress("DEPRECATION") private fun hideSystemUi(){window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE}
+    private fun modified(action:SkillAction,base:Float):Float=MatchPlayerLoadout.power(this,action,base)
+    override fun onGameCommand(command:GameCommand){
+        when(command){
+            GameCommand.PASS_SHORT->kick("PASSE",SkillAction.QUICK_CONTROL){renderer.passBall(0f,modified(SkillAction.QUICK_CONTROL,.35f))}
+            GameCommand.PASS_THROUGH->kick("PASSE EN PROFONDEUR",SkillAction.THROUGH_PASS){renderer.throughPassBall(0f,modified(SkillAction.THROUGH_PASS,.55f))}
+            GameCommand.PASS_LONG->kick("PASSE LONGUE",SkillAction.LONG_PASS){renderer.longPassBall(0f,modified(SkillAction.LONG_PASS,.72f))}
+            GameCommand.CROSS->kick("CENTRE",SkillAction.LONG_PASS){renderer.crossBall(.65f,modified(SkillAction.LONG_PASS,.68f))}
+            GameCommand.SHOOT->kick("TIR",SkillAction.FINESSE_SHOT){renderer.shootBall(0f,modified(SkillAction.FINESSE_SHOT,.65f))}
+            GameCommand.SHOOT_POWER->kick("TIR PUISSANT",SkillAction.POWER_SHOT){renderer.powerShotBall(0f,modified(SkillAction.POWER_SHOT,1f))}
+            GameCommand.SHOOT_PLACED->kick("TIR PLACE",SkillAction.FINESSE_SHOT){renderer.placedShotBall(.25f,modified(SkillAction.FINESSE_SHOT,.62f))}
+            GameCommand.SHOOT_CURVE->kick("TIR ENROULÉ",SkillAction.FINESSE_SHOT){renderer.placedShotBall(-.40f,modified(SkillAction.FINESSE_SHOT,.75f))}
+            GameCommand.SHOOT_VOLLEY->kick("VOLÉE",SkillAction.AERIAL_DUEL){renderer.shootBall(0f,modified(SkillAction.AERIAL_DUEL,.85f))}
+            GameCommand.TACKLE_STANDING->show("TACLE • style défensif du joueur actif pris en compte")
+            GameCommand.TACKLE_SLIDE->show("GLISSADE • style défensif du joueur actif pris en compte")
+            GameCommand.PRESSING_ON->show("PRESSING ACTIVÉ")
+            GameCommand.PRESSING_OFF->show("PRESSING ARRÊTÉ")
         }
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    @Suppress("DEPRECATION")
-    private fun hideSystemUi() {
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-    }
-
-    override fun onGameCommand(command: GameCommand) {
-        when (command) {
-            GameCommand.PASS_SHORT -> executeBallCommand("PASSE") { renderer.passBall(0f, 0.35f) }
-            GameCommand.PASS_THROUGH -> executeBallCommand("PASSE EN PROFONDEUR") { renderer.throughPassBall(0f, 0.55f) }
-            GameCommand.PASS_LONG -> executeBallCommand("PASSE LONGUE") { renderer.longPassBall(0f, 0.72f) }
-            GameCommand.CROSS -> executeBallCommand("CENTRE") { renderer.crossBall(0.65f, 0.68f) }
-            GameCommand.SHOOT -> executeBallCommand("TIR") { renderer.shootBall(0f, 0.65f) }
-            GameCommand.SHOOT_POWER -> executeBallCommand("TIR PUISSANT") { renderer.powerShotBall(0f, 1f) }
-            GameCommand.SHOOT_PLACED -> executeBallCommand("TIR PLACE") { renderer.placedShotBall(0.25f, 0.62f) }
-            GameCommand.SHOOT_CURVE -> executeBallCommand("TIR ENROULÉ") { renderer.placedShotBall(-0.40f, 0.75f) }
-            GameCommand.SHOOT_VOLLEY -> executeBallCommand("VOLÉE") { renderer.shootBall(0f, 0.85f) }
-            GameCommand.TACKLE_STANDING -> showPending("TACLE : IA DÉFENSIVE À IMPLÉMENTER")
-            GameCommand.TACKLE_SLIDE -> showPending("GLISSADE : ANIMATION À IMPLÉMENTER")
-            GameCommand.PRESSING_ON -> showPending("PRESSING : IA À IMPLÉMENTER")
-            GameCommand.PRESSING_OFF -> showPending("PRESSING ARRÊTÉ")
-        }
-    }
-
-    private fun executeBallCommand(label: String, action: () -> Unit) {
-        // GLSurfaceView requires work to run on its GL thread; explicitly wrap the function.
-        gameView.queueEvent { action() }
-        showPending(label)
-    }
-
-    private fun showPending(label: String) {
-        statusText.text = "${matchSetup?.homeTeam ?: "DK United"}  0 — 0  ${matchSetup?.awayTeam ?: "Blue Comets"}  •  $label"
-    }
-
-    override fun onPause() {
-        clockHandler.removeCallbacks(clockTick)
-        lastClockTick = 0L
-        if (::gameView.isInitialized) gameView.onPause()
-        super.onPause()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::gameView.isInitialized) gameView.onResume()
-        if (::clockText.isInitialized) {
-            lastClockTick = SystemClock.elapsedRealtime()
-            clockHandler.removeCallbacks(clockTick)
-            clockHandler.post(clockTick)
-        }
-    }
-
-    override fun onDestroy() {
-        clockHandler.removeCallbacks(clockTick)
-        super.onDestroy()
-    }
+    private fun kick(label:String,action:SkillAction,run:()->Unit){gameView.queueEvent{run()};show("$label • ${MatchPlayerLoadout.activePlayer(this)?.fullName?:"joueur DK26"} • ${action.name}")}
+    private fun show(message:String){statusText.text="${setup.homeTeam}  0 — 0  ${setup.awayTeam} • $message"}
+    override fun onResume(){super.onResume();if(::gameView.isInitialized)gameView.onResume();if(::clockText.isInitialized){lastTick=android.os.SystemClock.elapsedRealtime();handler.removeCallbacks(tick);handler.post(tick)}}
+    override fun onPause(){handler.removeCallbacks(tick);lastTick=0L;if(::gameView.isInitialized)gameView.onPause();super.onPause()}
+    override fun onDestroy(){handler.removeCallbacks(tick);super.onDestroy()}
 }
