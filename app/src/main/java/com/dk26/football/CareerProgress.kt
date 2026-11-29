@@ -17,11 +17,15 @@ class CareerProgress(context: Context) {
         val losses: Int,
         val goalsFor: Int,
         val goalsAgainst: Int,
-        val coins: Int,
+        val coins: Long,
         val roster: List<String>
     ) {
         val points: Int get() = wins * 3 + draws
     }
+
+    private fun getLongCompat(key: String, default: Long): Long = runCatching {
+        preferences.getLong(key, default)
+    }.getOrElse { runCatching { preferences.getInt(key, default.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()).toLong() }.getOrDefault(default) }
 
     fun load(): Snapshot = Snapshot(
         clubName = preferences.getString(KEY_CLUB, DEFAULT_CLUB) ?: DEFAULT_CLUB,
@@ -32,22 +36,17 @@ class CareerProgress(context: Context) {
         losses = preferences.getInt(KEY_LOSSES, 0).coerceAtLeast(0),
         goalsFor = preferences.getInt(KEY_GF, 0).coerceAtLeast(0),
         goalsAgainst = preferences.getInt(KEY_GA, 0).coerceAtLeast(0),
-        coins = preferences.getInt(KEY_COINS, 500).coerceAtLeast(0),
+        coins = getLongCompat(KEY_COINS, STARTING_COINS).coerceAtLeast(0L),
         roster = readRoster()
     )
 
-    /** Records a completed result exactly once when called by a match result flow. */
     fun recordResult(goalsFor: Int, goalsAgainst: Int): Snapshot {
         val safeFor = goalsFor.coerceAtLeast(0)
         val safeAgainst = goalsAgainst.coerceAtLeast(0)
         val current = load()
         val win = safeFor > safeAgainst
         val draw = safeFor == safeAgainst
-        val reward = when {
-            win -> 100
-            draw -> 50
-            else -> 25
-        }
+        val reward = when { win -> 100L; draw -> 50L; else -> 25L }
         preferences.edit()
             .putInt(KEY_PLAYED, current.played + 1)
             .putInt(KEY_WINS, current.wins + if (win) 1 else 0)
@@ -55,22 +54,15 @@ class CareerProgress(context: Context) {
             .putInt(KEY_LOSSES, current.losses + if (!win && !draw) 1 else 0)
             .putInt(KEY_GF, current.goalsFor + safeFor)
             .putInt(KEY_GA, current.goalsAgainst + safeAgainst)
-            .putInt(KEY_COINS, current.coins + reward)
+            .putLong(KEY_COINS, (current.coins + reward).coerceAtMost(MAX_CURRENCY))
             .apply()
         return load()
     }
 
     fun startNewSeason(): Snapshot {
-        val season = load().season + 1
-        preferences.edit()
-            .putInt(KEY_SEASON, season)
-            .putInt(KEY_PLAYED, 0)
-            .putInt(KEY_WINS, 0)
-            .putInt(KEY_DRAWS, 0)
-            .putInt(KEY_LOSSES, 0)
-            .putInt(KEY_GF, 0)
-            .putInt(KEY_GA, 0)
-            .apply()
+        preferences.edit().putInt(KEY_SEASON, load().season + 1)
+            .putInt(KEY_PLAYED, 0).putInt(KEY_WINS, 0).putInt(KEY_DRAWS, 0)
+            .putInt(KEY_LOSSES, 0).putInt(KEY_GF, 0).putInt(KEY_GA, 0).apply()
         return load()
     }
 
@@ -85,28 +77,20 @@ class CareerProgress(context: Context) {
         val safeId = playerId.trim().take(64)
         if (safeId.isEmpty() || price <= 0) return false
         val current = load()
-        if (safeId in current.roster || current.coins < price) return false
-        val roster = JSONArray().apply {
-            current.roster.forEach(::put)
-            put(safeId)
-        }
-        preferences.edit()
-            .putInt(KEY_COINS, current.coins - price)
-            .putString(KEY_ROSTER, roster.toString())
-            .apply()
+        if (safeId in current.roster || current.coins < price.toLong()) return false
+        val rosterJson = JSONArray().apply { current.roster.forEach(::put); put(safeId) }
+        preferences.edit().putLong(KEY_COINS, current.coins - price.toLong())
+            .putString(KEY_ROSTER, rosterJson.toString()).apply()
         return true
     }
 
-    fun reset(): Snapshot {
-        preferences.edit().clear().apply()
-        return load()
-    }
+    fun reset(): Snapshot { preferences.edit().clear().apply(); return load() }
 
     private fun readRoster(): List<String> {
         val encoded = preferences.getString(KEY_ROSTER, null) ?: return emptyList()
         return runCatching {
             val json = JSONArray(encoded)
-            (0 until json.length()).mapNotNull { index -> json.optString(index).takeIf(String::isNotBlank) }
+            (0 until json.length()).mapNotNull { json.optString(it).takeIf(String::isNotBlank) }
         }.getOrDefault(emptyList())
     }
 
@@ -122,41 +106,29 @@ class CareerProgress(context: Context) {
         const val KEY_COINS = "coins"
         const val KEY_ROSTER = "roster"
         const val DEFAULT_CLUB = "DK United"
+        const val STARTING_COINS = 999_999_999_999_999L
+        const val MAX_CURRENCY = 9_000_000_000_000_000L
     }
 }
 
-/** Simple, deterministic offline fixture list for the career/tournament menu. */
 object OfflineCompetition {
     private val clubs = listOf("DK United", "Blue Comets", "Red Falcons", "North Stars", "Coastal FC", "Iron Wolves", "Green Valley", "Royal City")
-
     fun fixtures(round: Int): List<Pair<String, String>> {
         val offset = round.coerceAtLeast(0) % clubs.size
         val rotated = clubs.drop(offset) + clubs.take(offset)
         return rotated.chunked(2).map { it[0] to it[1] }
     }
-
     fun nextOpponent(round: Int, userClub: String): String =
         fixtures(round).flatten().firstOrNull { it != userClub } ?: clubs.first()
 }
 
-/** Serializable structured match options, passed by the menu to the match screen. */
 data class MatchSetup(val mode: Mode, val homeTeam: String, val awayTeam: String) {
     enum class Mode { QUICK_MATCH, CAREER, TOURNAMENT, TRAINING }
-
-    fun toJson(): String = JSONObject()
-        .put("mode", mode.name)
-        .put("home", homeTeam)
-        .put("away", awayTeam)
-        .toString()
-
+    fun toJson(): String = JSONObject().put("mode", mode.name).put("home", homeTeam).put("away", awayTeam).toString()
     companion object {
         fun fromJson(value: String?): MatchSetup? = runCatching {
             val json = JSONObject(value ?: return null)
-            MatchSetup(
-                mode = Mode.valueOf(json.optString("mode")),
-                homeTeam = json.optString("home", "DK United"),
-                awayTeam = json.optString("away", "Blue Comets")
-            )
+            MatchSetup(Mode.valueOf(json.optString("mode")), json.optString("home", "DK United"), json.optString("away", "Blue Comets"))
         }.getOrNull()
     }
 }
