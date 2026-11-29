@@ -21,19 +21,9 @@ import java.util.Locale
 
 /** Match commands exposed by the offline touch controls. */
 enum class GameCommand {
-    PASS_SHORT,
-    PASS_THROUGH,
-    PASS_LONG,
-    CROSS,
-    SHOOT,
-    SHOOT_POWER,
-    SHOOT_PLACED,
-    SHOOT_CURVE,
-    SHOOT_VOLLEY,
-    TACKLE_STANDING,
-    TACKLE_SLIDE,
-    PRESSING_ON,
-    PRESSING_OFF
+    PASS_SHORT, PASS_THROUGH, PASS_LONG, CROSS, SHOOT, SHOOT_POWER,
+    SHOOT_PLACED, SHOOT_CURVE, SHOOT_VOLLEY, TACKLE_STANDING,
+    TACKLE_SLIDE, PRESSING_ON, PRESSING_OFF
 }
 
 fun interface GameCommandListener {
@@ -47,17 +37,14 @@ class GameControlsOverlay(
 
     init {
         isClickable = false
-
         val leftPanel = createPanel(activity)
         val rightPanel = createPanel(activity)
-
         addButton(leftPanel, "PASSE", GameCommand.PASS_SHORT)
         addButton(leftPanel, "PROFONDEUR", GameCommand.PASS_THROUGH)
         addButton(leftPanel, "PASSE LONGUE", GameCommand.PASS_LONG)
         addButton(leftPanel, "CENTRE", GameCommand.CROSS)
         addButton(leftPanel, "TACLE", GameCommand.TACKLE_STANDING)
         addButton(leftPanel, "GLISSADE", GameCommand.TACKLE_SLIDE)
-
         addButton(rightPanel, "TIR", GameCommand.SHOOT)
         addButton(rightPanel, "TIR PUISSANT", GameCommand.SHOOT_POWER)
         addButton(rightPanel, "TIR PLACE", GameCommand.SHOOT_PLACED)
@@ -67,41 +54,27 @@ class GameControlsOverlay(
         addButton(rightPanel, "STOP PRESSING", GameCommand.PRESSING_OFF)
 
         val density = resources.displayMetrics.density
-        val leftParams = LayoutParams(
-            LayoutParams.WRAP_CONTENT,
-            LayoutParams.WRAP_CONTENT,
+        addView(leftPanel, LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.START
-        ).apply {
-            setMargins((150 * density).toInt(), 0, 0, (12 * density).toInt())
-        }
-        val rightParams = LayoutParams(
-            LayoutParams.WRAP_CONTENT,
-            LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins((150 * density).toInt(), 0, 0, (12 * density).toInt()) })
+        addView(rightPanel, LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.END
-        ).apply {
-            setMargins(0, 0, (12 * density).toInt(), (12 * density).toInt())
-        }
-
-        addView(leftPanel, leftParams)
-        addView(rightPanel, rightParams)
+        ).apply { setMargins(0, 0, (12 * density).toInt(), (12 * density).toInt()) })
     }
 
-    private fun createPanel(activity: Activity): LinearLayout =
-        LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(5, 5, 5, 5)
-            background = GradientDrawable().apply {
-                setColor(Color.argb(115, 5, 12, 8))
-                cornerRadius = 14f
-            }
+    private fun createPanel(activity: Activity): LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(5, 5, 5, 5)
+        background = GradientDrawable().apply {
+            setColor(Color.argb(115, 5, 12, 8))
+            cornerRadius = 14f
         }
+    }
 
-    private fun addButton(
-        panel: LinearLayout,
-        label: String,
-        command: GameCommand
-    ) {
+    private fun addButton(panel: LinearLayout, label: String, command: GameCommand) {
         val density = resources.displayMetrics.density
         val button = Button(context).apply {
             text = label
@@ -119,18 +92,17 @@ class GameControlsOverlay(
             }
             setOnClickListener { commandListener.onGameCommand(command) }
         }
-        val params = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            (34 * density).toInt()
-        ).apply {
-            setMargins((2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt())
-        }
-        panel.addView(button, params)
+        panel.addView(button, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, (34 * density).toInt()
+        ).apply { setMargins((2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt()) })
     }
 }
 
 /** Android match screen: OpenGL pitch, virtual movement stick, action buttons and clock. */
 class GameActivity : Activity(), GameCommandListener {
+    companion object {
+        const val EXTRA_MATCH_SETUP = "com.dk26.football.MATCH_SETUP"
+    }
 
     private lateinit var gameView: GLSurfaceView
     private lateinit var renderer: DK26Renderer
@@ -139,20 +111,14 @@ class GameActivity : Activity(), GameCommandListener {
     private val clockHandler = Handler(Looper.getMainLooper())
     private var elapsedMatchSeconds = 0L
     private var lastClockTick = 0L
+    private var matchSetup: MatchSetup? = null
 
     private val clockTick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            if (lastClockTick != 0L) {
-                elapsedMatchSeconds += ((now - lastClockTick) / 1000L).coerceAtLeast(0L)
-            }
+            if (lastClockTick != 0L) elapsedMatchSeconds += ((now - lastClockTick) / 1000L).coerceAtLeast(0L)
             lastClockTick = now
-            clockText.text = String.format(
-                Locale.ROOT,
-                "MATCH  %02d:%02d",
-                elapsedMatchSeconds / 60,
-                elapsedMatchSeconds % 60
-            )
+            clockText.text = String.format(Locale.ROOT, "MATCH  %02d:%02d", elapsedMatchSeconds / 60, elapsedMatchSeconds % 60)
             clockHandler.postDelayed(this, 1000L)
         }
     }
@@ -162,6 +128,7 @@ class GameActivity : Activity(), GameCommandListener {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
+        matchSetup = MatchSetup.fromJson(intent.getStringExtra(EXTRA_MATCH_SETUP))
 
         val root = FrameLayout(this)
         renderer = DK26Renderer()
@@ -172,46 +139,35 @@ class GameActivity : Activity(), GameCommandListener {
             preserveEGLContextOnPause = true
         }
         root.addView(gameView, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        statusText = makeHudLabel("DK 26  |  MATCH HORS LIGNE", 14f)
-        val statusParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
+        val setup = matchSetup
+        val modeName = setup?.mode?.name?.replace('_', ' ') ?: "MATCH RAPIDE"
+        val home = setup?.homeTeam ?: "DK United"
+        val away = setup?.awayTeam ?: "Blue Comets"
+        statusText = makeHudLabel("$home  0 — 0  $away  •  $modeName", 14f)
+        root.addView(statusText, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply { topMargin = dp(8) }
-        root.addView(statusText, statusParams)
+        ).apply { topMargin = dp(8) })
 
         clockText = makeHudLabel("MATCH  00:00", 12f)
-        val clockParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
+        root.addView(clockText, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.START
-        ).apply { setMargins(dp(10), dp(8), 0, 0) }
-        root.addView(clockText, clockParams)
+        ).apply { setMargins(dp(10), dp(8), 0, 0) })
 
-        // The movement control is now available in the actual launcher match screen.
-        val joystickSize = dp(156)
         val joystick = VirtualJoystickView(this).apply {
             onMove = { horizontal, vertical ->
-                if (::gameView.isInitialized) {
-                    gameView.queueEvent {
-                        renderer.setMovementInput(horizontal, vertical)
-                    }
-                }
+                gameView.queueEvent { renderer.setMovementInput(horizontal, vertical) }
             }
         }
         root.addView(joystick, FrameLayout.LayoutParams(
-            joystickSize,
-            joystickSize,
-            Gravity.BOTTOM or Gravity.START
+            dp(156), dp(156), Gravity.BOTTOM or Gravity.START
         ).apply { setMargins(dp(8), 0, 0, dp(8)) })
-
         root.addView(GameControlsOverlay(this, this), FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         setContentView(root)
     }
@@ -233,11 +189,9 @@ class GameActivity : Activity(), GameCommandListener {
 
     @Suppress("DEPRECATION")
     private fun hideSystemUi() {
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
     }
 
     override fun onGameCommand(command: GameCommand) {
@@ -259,12 +213,13 @@ class GameActivity : Activity(), GameCommandListener {
     }
 
     private fun executeBallCommand(label: String, action: () -> Unit) {
-        gameView.queueEvent(action)
+        // GLSurfaceView requires work to run on its GL thread; explicitly wrap the function.
+        gameView.queueEvent { action() }
         showPending(label)
     }
 
     private fun showPending(label: String) {
-        statusText.text = "DK 26  |  $label"
+        statusText.text = "${matchSetup?.homeTeam ?: "DK United"}  0 — 0  ${matchSetup?.awayTeam ?: "Blue Comets"}  •  $label"
     }
 
     override fun onPause() {
